@@ -45,12 +45,19 @@
 
   #tela-menu{pointer-events:none;justify-content:flex-end;
     background:linear-gradient(to bottom,#0000 28%,#140c0ae6 52%,#140c0a 100%)}
-  #menu-caixa{pointer-events:auto;padding:0 14px calc(16px + env(safe-area-inset-bottom));max-height:62%;
+  #menu-caixa{pointer-events:auto;padding:0 14px calc(16px + env(safe-area-inset-bottom));max-height:74%;
     display:flex;flex-direction:column}
   #menu-caixa h2{font-size:1.15rem;margin:0 0 .5rem}
   .lista{overflow:auto;display:flex;flex-direction:column;gap:8px;padding-bottom:8px;-webkit-overflow-scrolling:touch}
-  .carta{display:grid;grid-template-columns:1fr auto;gap:2px 10px;align-items:center;
-    background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px 12px;text-align:left}
+  .carta{display:flex;flex-direction:column;gap:8px;
+    background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px 10px 8px;text-align:left}
+  .carta-topo h3{font-size:.95rem}
+  .niveis{display:flex;gap:6px}
+  .niveis button{flex:1;padding:6px 4px;min-height:44px;font-size:.78rem;line-height:1.15;display:flex;flex-direction:column;align-items:center;gap:1px}
+  .niveis button .estrelas{font-size:.78rem}
+  .niveis button.bloqueado{opacity:.42;cursor:not-allowed;filter:none}
+  .niveis button.bloqueado:active{transform:none}
+  .nv-pts{font-size:.68rem;color:var(--muted)}
   .carta h3{font-size:1rem}
   .carta .meta{color:var(--muted);font-size:.8rem}
   .carta .rec{text-align:right;font-size:.78rem;color:var(--muted)}
@@ -67,6 +74,7 @@
   #hud-energia{margin-top:6px;height:10px;background:#000a;border:1px solid var(--line);border-radius:99px;overflow:hidden}
   #hud-energia>i{display:block;height:100%;width:70%;background:linear-gradient(90deg,#c44,#e6b325 40%,#3ee05a);transition:width .12s linear}
   #hud-sub{display:flex;justify-content:space-between;font-size:.7rem;color:var(--muted);margin-top:2px}
+  #hud-dica{text-align:center;font-weight:800;color:var(--gold);font-size:.85rem;text-shadow:0 2px 0 #000a;min-height:1.1em;margin-top:4px}
 
   #tela-pause,#tela-fim,#tela-calib{pointer-events:auto;align-items:center;justify-content:center;
     background:#000a;padding:16px}
@@ -98,6 +106,7 @@
       </div>
       <div id="hud-energia" title="Energia da galera"><i id="energia-preen"></i></div>
       <div id="hud-sub"><span>Galera</span><span id="hud-combo"></span></div>
+      <div id="hud-dica"></div>
     </div>
 
     <div id="carrega" class="vis">
@@ -121,9 +130,10 @@
         <h2 class="sombra">Escolha a música</h2>
         <div class="lista" id="lista-faixas"></div>
         <div id="menu-acoes">
+          <button id="btn-tutorial">Tutorial</button>
           <button id="btn-calib">Calibrar áudio</button>
         </div>
-        <p class="dica">Toque a metade esquerda ou direita embaixo para as congas. No suporte, o triângulo entra sozinho no ritmo. No computador: F e J, ou as setas.</p>
+        <p class="dica">Toque a metade esquerda ou direita embaixo para as congas. Fácil, Médio ou Difícil em cada música. No suporte, o triângulo entra sozinho. No computador: F e J, ou as setas.</p>
       </div>
     </div>
 

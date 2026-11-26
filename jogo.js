@@ -1,10 +1,21 @@
 'use strict';
-/* Miniband — jogo HTML5, celular primeiro. Arte da v11, marcador B, offset MP3 25.1 ms. */
+/* Miniband — jogo HTML5, celular primeiro. Arte da v11, marcador B, offset MP3 25.1 ms.
+   Níveis: Fácil (tempos fortes, uma conga), Médio, Difícil (mapa completo). */
 const M = window.MANIFESTO, IN = window.INDICADOR, R = window.ROTEIROS;
 const ATRASO_MP3 = 25.1;
-const JANELA = { perfeito: 60, bom: 120, errou: 180 };
 const LS_CALIB = 'miniband.calibMs';
 const LS_REC = 'miniband.recordes';
+const LS_TUT = 'miniband.tutorialVisto';
+const GRACA_MS = 100;
+const TUT_NOTAS = 8;
+const MAO = 'sprites/mao-tutorial.png';
+
+const NIVEIS = {
+  facil:   { id: 'facil',   nome: 'Fácil',   ant: 4.0, janela: { perfeito: 90, bom: 200, errou: 240 } },
+  medio:   { id: 'medio',   nome: 'Médio',   ant: 3.0, janela: { perfeito: 70, bom: 150, errou: 180 } },
+  dificil: { id: 'dificil', nome: 'Difícil', ant: 2.5, janela: { perfeito: 55, bom: 110, errou: 140 } }
+};
+const ORDEM_NIVEL = ['facil', 'medio', 'dificil'];
 
 const cv = document.getElementById('c'), cx = cv.getContext('2d');
 cx.imageSmoothingEnabled = false;
@@ -12,7 +23,6 @@ cx.imageSmoothingEnabled = false;
 /* ---------- layout 9:16 ---------- */
 const app = document.getElementById('app');
 function layout(){
-  /* o #app já usa max-width/height e aspect-ratio; só evitamos scroll */
   document.body.style.height = window.innerHeight + 'px';
 }
 addEventListener('resize', layout); layout();
@@ -20,17 +30,107 @@ addEventListener('resize', layout); layout();
 /* ---------- persistência ---------- */
 let CALIB = parseInt(localStorage.getItem(LS_CALIB) || '0', 10) || 0;
 function recordes(){ try{ return JSON.parse(localStorage.getItem(LS_REC) || '{}'); }catch(e){ return {}; } }
-function salvarRecorde(faixa, d){
-  const r = recordes(), old = r[faixa];
-  const melhor = !old || d.score > old.score;
-  if (melhor){ r[faixa] = d; localStorage.setItem(LS_REC, JSON.stringify(r)); }
-  return melhor;
+function recNivel(faixa, nivel){
+  const r = recordes()[faixa];
+  if (!r) return null;
+  if (r.facil || r.medio || r.dificil) return r[nivel] || null;
+  /* recorde antigo (só existia o mapa cheio) */
+  if (nivel === 'dificil' && typeof r.score === 'number') return r;
+  return null;
+}
+function salvarRecorde(faixa, nivel, d){
+  const all = recordes();
+  let slot = all[faixa] || {};
+  if (slot && typeof slot.score === 'number' && !slot.facil && !slot.medio && !slot.dificil)
+    slot = { dificil: slot };
+  const old = slot[nivel];
+  if (!old){
+    slot[nivel] = d; all[faixa] = slot;
+    localStorage.setItem(LS_REC, JSON.stringify(all));
+    return true;
+  }
+  const melhorScore = d.score > old.score;
+  const maisEstrelas = (d.stars || 0) > (old.stars || 0);
+  if (melhorScore || maisEstrelas){
+    slot[nivel] = melhorScore ? Object.assign({}, d, { stars: Math.max(d.stars || 0, old.stars || 0) })
+                              : Object.assign({}, old, { stars: d.stars });
+    all[faixa] = slot;
+    localStorage.setItem(LS_REC, JSON.stringify(all));
+  }
+  return melhorScore;
+}
+function tutorialVisto(){ return localStorage.getItem(LS_TUT) === '1'; }
+function marcarTutorialVisto(){ localStorage.setItem(LS_TUT, '1'); }
+function desbloqueado(faixa, nivel){
+  if (nivel === 'facil') return true;
+  if (nivel === 'medio') return (recNivel(faixa, 'facil') || {}).stars >= 2;
+  if (nivel === 'dificil') return (recNivel(faixa, 'medio') || {}).stars >= 2;
+  return false;
+}
+
+/* ---------- mapas por nível, gerados a partir do beat map original ---------- */
+function tempoNota(n, mspt){ return (n.tempo != null) ? n.tempo : n.t_ms / mspt; }
+function notasDoNivel(rot, nivel){
+  const all = rot.indicador.notas, mspt = rot.ms_por_tempo;
+  const nbeats = Math.round(rot.duracao_laco_ms / mspt);
+  if (nivel === 'dificil') return all.map(n => Object.assign({}, n));
+  if (nivel === 'facil'){
+    const used = new Set(), out = [];
+    for (let tb = 0; tb < nbeats; tb += 2){
+      let best = null;
+      all.forEach((n, i) => {
+        if (used.has(i)) return;
+        const d = Math.abs(tempoNota(n, mspt) - tb);
+        if (d <= 0.2 && (!best || d < best.d)) best = { d, i, n };
+      });
+      if (best){ used.add(best.i); out.push(Object.assign({}, best.n, { lado: 'esq' })); }
+    }
+    return out;
+  }
+  /* Médio: cerca de 8 notas a cada 8 tempos, lados originais */
+  const used = new Set(), out = [];
+  for (let w = 0; w < nbeats; w += 8){
+    const inWin = n => { const t = tempoNota(n, mspt); return t >= w - 0.05 && t < w + 8 - 0.05; };
+    const countWin = () => out.filter(inWin).length;
+    for (let sl = 0; sl < 8; sl++){
+      const tb = w + sl;
+      let best = null;
+      all.forEach((n, i) => {
+        if (used.has(i)) return;
+        const d = Math.abs(tempoNota(n, mspt) - tb);
+        if (d <= 0.22 && (!best || d < best.d)) best = { d, i, n };
+      });
+      if (best && countWin() < 8){ used.add(best.i); out.push(Object.assign({}, best.n)); }
+    }
+    const cands = [];
+    all.forEach((n, i) => {
+      if (used.has(i) || !inWin(n)) return;
+      const t = tempoNota(n, mspt);
+      cands.push({ d: Math.abs(t - Math.round(t * 2) / 2), t, i, n });
+    });
+    cands.sort((a, b) => a.d - b.d || a.t - b.t);
+    for (const c of cands){
+      if (countWin() >= 8) break;
+      if (out.some(x => Math.abs(tempoNota(x, mspt) - c.t) < 0.35)) continue;
+      used.add(c.i); out.push(Object.assign({}, c.n));
+    }
+  }
+  return out.sort((a, b) => a.t_ms - b.t_ms);
+}
+function infoMapas(rot){
+  const durMin = rot.duracao_laco_ms / 60000, beats = rot.duracao_laco_ms / rot.ms_por_tempo;
+  const o = {};
+  for (const nv of ORDEM_NIVEL){
+    const n = notasDoNivel(rot, nv);
+    o[nv] = { n: n.length, npm: +(n.length / durMin).toFixed(1), per8: +(n.length / (beats / 8)).toFixed(2) };
+  }
+  return o;
 }
 
 /* ---------- imagens ---------- */
 const IMG = {};
 function carregarImagens(onProg){
-  const srcs = new Set([M.fundo, IN.atlas]);
+  const srcs = new Set([M.fundo, IN.atlas, MAO]);
   for (const s of Object.values(M.sprites)){
     if (s.tipo === 'publico') Object.values(s.folhas).forEach(p => srcs.add(p));
     else srcs.add(s.folha);
@@ -47,7 +147,7 @@ function carregarImagens(onProg){
 
 /* ---------- áudio ---------- */
 let AC = null, HIT = { esq: null, dir: null };
-let A = { base: null, tri: null }, triOn = false, rot = null, faixaIdx = 0;
+let A = { base: null, tri: null }, triOn = false, rot = null, faixaIdx = 0, nivelAtual = 'facil';
 
 async function desbloquearAudio(){
   try{
@@ -73,7 +173,6 @@ function somToque(lado){
       return;
     }catch(e){}
   }
-  /* reserva: beep sintetizado */
   try{
     AC = AC || new (window.AudioContext || window.webkitAudioContext)();
     const o = AC.createOscillator(), g = AC.createGain(), t = AC.currentTime;
@@ -97,11 +196,12 @@ function pararAudio(){
     if (A[k]){ try{ A[k].pause(); A[k].src = ''; }catch(e){} A[k] = null; }
   }
 }
+function jan(){ return (jogo && jogo.janela) || NIVEIS[nivelAtual].janela || NIVEIS.dificil.janela; }
 function tocarFaixa(){
   A.base.currentTime = 0; A.tri.currentTime = 0; A.tri.muted = !triOn;
   A.base.onended = () => {
     if (tela === 'jogo' && jogo && !jogo.acabou){
-      perdidas(rot.duracao_laco_ms + JANELA.errou + 1);
+      perdidas(rot.duracao_laco_ms + jan().bom + 1);
       if (!jogo.acabou) terminar();
     }
   };
@@ -113,8 +213,6 @@ function sincronizaStems(){
   if (!A.base || !A.tri) return;
   if (Math.abs(A.tri.currentTime - A.base.currentTime) > 0.04) A.tri.currentTime = A.base.currentTime;
 }
-
-/* tempo da música em ms, já com o atraso do decodificador MP3 e a calibração do aparelho */
 function tempoMs(){
   if (!A.base) return 0;
   return A.base.currentTime * 1000 - ATRASO_MP3 - CALIB;
@@ -125,14 +223,24 @@ let tela = 'carrega', pausado = false, jogo = null;
 const toqueFlash = { esq: -1e9, dir: -1e9 };
 let voltaDoCalib = 'menu';
 
-function novoJogo(){
+function novoJogo(opts){
+  opts = opts || {};
+  const nv = NIVEIS[nivelAtual] || NIVEIS.facil;
+  const lista = notasDoNivel(rot, nivelAtual);
   const notas = { esq: [], dir: [] };
-  rot.indicador.notas.forEach(n => notas[n.lado].push(n.t_ms));
+  lista.forEach(n => notas[n.lado].push(n.t_ms));
+  const tut = !!opts.tutorial;
   jogo = {
+    nivel: nivelAtual, janela: nv.janela, ant: nv.ant, lista,
     notas, prox: { esq: 0, dir: 0 }, fb: { esq: null, dir: null },
     combo: 0, comboMax: 0, score: 0, energia: 100,
     cont: { perfeito: 0, bom: 0, errou: 0 },
-    total: rot.indicador.notas.length, acabou: false, falhou: false
+    total: Math.max(0, lista.length - (tut ? TUT_NOTAS : 0)),
+    tutorialRestantes: tut ? Math.min(TUT_NOTAS, lista.length) : 0,
+    ultimoToque: { esq: -1e9, dir: -1e9 },
+    dica: tut ? 'Pratique — as 8 primeiras não valem ponto' : '',
+    dicaAte: tut ? 1e15 : -1,
+    acabou: false, falhou: false
   };
   triOn = false; if (A.tri) A.tri.muted = true;
 }
@@ -142,7 +250,36 @@ function T(lado, g){
   if (g >= b.length) return 1e15;
   return b[g];
 }
-function julga(lado, nome, tAbs){
+function julgados(){
+  if (!jogo) return 0;
+  return jogo.cont.perfeito + jogo.cont.bom + jogo.cont.errou;
+}
+function precisao(){
+  const j = julgados();
+  if (!j) return 0;
+  return (jogo.cont.perfeito + 0.5 * jogo.cont.bom) / j * 100;
+}
+function estrelasDe(j){
+  if (!j || j.falhou) return 0;
+  const n = j.cont.perfeito + j.cont.bom + j.cont.errou;
+  if (!n) return 0;
+  const p = (j.cont.perfeito + 0.5 * j.cont.bom) / n * 100;
+  return p >= 90 ? 3 : p >= 70 ? 2 : p >= 40 ? 1 : 0;
+}
+function julga(lado, nome, tAbs, opts){
+  const vazio = !!(opts && opts.vazio);
+  if (jogo.tutorialRestantes > 0){
+    if (vazio) return;
+    if (nome !== 'errou') jogo.fb[lado] = ['perfeito', tAbs];
+    else jogo.fb[lado] = null;
+    jogo.tutorialRestantes--;
+    if (jogo.tutorialRestantes === 0){
+      marcarTutorialVisto();
+      jogo.dica = 'Agora vale ponto!';
+      jogo.dicaAte = tAbs + 2200;
+    }
+    return;
+  }
   jogo.fb[lado] = [nome, tAbs];
   jogo.cont[nome]++;
   if (nome === 'errou'){
@@ -157,9 +294,10 @@ function julga(lado, nome, tAbs){
   if (jogo.energia <= 0){ jogo.falhou = true; terminar(); }
 }
 function perdidas(tAbs){
+  const J = jan();
   for (const lado of ['esq', 'dir']){
-    while (T(lado, jogo.prox[lado]) + JANELA.errou < tAbs){
-      julga(lado, 'errou', T(lado, jogo.prox[lado]) + JANELA.errou);
+    while (T(lado, jogo.prox[lado]) + J.bom < tAbs){
+      julga(lado, 'errou', T(lado, jogo.prox[lado]) + J.bom);
       if (jogo.acabou) return;
       jogo.prox[lado]++;
     }
@@ -167,13 +305,21 @@ function perdidas(tAbs){
 }
 function toque(lado, tAbs){
   if (!jogo || jogo.acabou) return;
+  if (tAbs - (jogo.ultimoToque[lado] || -1e9) < GRACA_MS) return;
   perdidas(tAbs);
   const g = jogo.prox[lado], alvo = T(lado, g);
   const e = tAbs - alvo;
-  if (Math.abs(e) > JANELA.errou) return; /* toque solto */
-  julga(lado, Math.abs(e) <= JANELA.perfeito ? 'perfeito' : (Math.abs(e) <= JANELA.bom ? 'bom' : 'errou'), tAbs);
-  if (!jogo.acabou) jogo.prox[lado]++;
-  try{ if (navigator.vibrate && Math.abs(e) <= JANELA.perfeito) navigator.vibrate(8); }catch(ex){}
+  const J = jan();
+  if (Math.abs(e) <= J.bom){
+    jogo.ultimoToque[lado] = tAbs;
+    julga(lado, Math.abs(e) <= J.perfeito ? 'perfeito' : 'bom', tAbs);
+    if (!jogo.acabou) jogo.prox[lado]++;
+    try{ if (navigator.vibrate && Math.abs(e) <= J.perfeito) navigator.vibrate(8); }catch(ex){}
+    return;
+  }
+  /* toque sem nota na janela de Bom: Errou e zera o combo; não consome a próxima */
+  jogo.ultimoToque[lado] = tAbs;
+  julga(lado, 'errou', tAbs, { vazio: true });
 }
 function bate(lado){
   toqueFlash[lado] = performance.now();
@@ -181,23 +327,10 @@ function bate(lado){
   if (tela === 'jogo' && !pausado && A.base) toque(lado, tempoMs());
 }
 
-function precisao(){
-  if (!jogo || !jogo.total) return 0;
-  return (jogo.cont.perfeito + 0.5 * jogo.cont.bom) / jogo.total * 100;
-}
-function estrelasDe(j){
-  if (!j || j.falhou) return 0;
-  const p = (j.cont.perfeito + 0.5 * j.cont.bom) / j.total * 100;
-  return p >= 90 ? 3 : p >= 70 ? 2 : p >= 40 ? 1 : 0;
-}
-
 /* ---------- telas ---------- */
 const $ = id => document.getElementById(id);
 function mostrar(nome){
   tela = nome;
-  for (const id of ['carrega','tela-inicio','tela-menu','tela-calib','tela-pause','tela-fim','hud'])
-    $(id).classList.toggle('vis', id === (nome === 'jogo' ? 'hud' : (nome === 'inicio' ? 'tela-inicio' : nome === 'menu' ? 'tela-menu' : nome === 'calib' ? 'tela-calib' : nome === 'pause' ? 'tela-pause' : nome === 'fim' ? 'tela-fim' : 'carrega')) || (nome === 'jogo' && id === 'hud'));
-  /* ajuste explícito */
   $('carrega').classList.toggle('vis', nome === 'carrega');
   $('tela-inicio').classList.toggle('vis', nome === 'inicio');
   $('tela-menu').classList.toggle('vis', nome === 'menu');
@@ -207,27 +340,59 @@ function mostrar(nome){
   $('hud').classList.toggle('vis', nome === 'jogo' || nome === 'pause');
 }
 
+function estrelasTxt(n){ n = n || 0; return '★'.repeat(n) + '☆'.repeat(3 - n); }
 function montarMenu(){
-  const rec = recordes(), box = $('lista-faixas');
+  const box = $('lista-faixas');
   box.innerHTML = '';
   R.forEach((r, i) => {
-    const d = rec[r.faixa], est = d ? (d.stars || 0) : 0;
-    const el = document.createElement('button');
+    const el = document.createElement('div');
     el.className = 'carta';
-    el.innerHTML = `<div><h3>${r.titulo}</h3><div class="meta">${r.ritmo} · ${r.bpm} bpm · ${r.compasso}</div></div>
-      <div class="rec"><div class="estrelas">${'★'.repeat(est)}${'☆'.repeat(3-est)}</div>${d ? d.score.toLocaleString('pt-BR') + ' pts' : '—'} </div>`;
-    el.onclick = () => comecarJogo(i);
+    const niveis = ORDEM_NIVEL.map(nv => {
+      const rec = recNivel(r.faixa, nv);
+      const ok = desbloqueado(r.faixa, nv);
+      const est = rec && !rec.falhou ? (rec.stars || 0) : 0;
+      const pts = rec && ok ? rec.score.toLocaleString('pt-BR') : (ok ? '—' : '');
+      const hint = nv === 'medio' ? 'Conquiste 2 estrelas no Fácil para liberar o Médio' :
+                   nv === 'dificil' ? 'Conquiste 2 estrelas no Médio para liberar o Difícil' : '';
+      return `<button class="${ok ? '' : 'bloqueado'}" data-i="${i}" data-nv="${nv}" ${ok ? '' : 'disabled'} title="${ok ? NIVEIS[nv].nome : hint}">
+        <b>${NIVEIS[nv].nome}</b>
+        <span class="estrelas">${ok ? estrelasTxt(est) : '🔒'}</span>
+        <span class="nv-pts">${ok ? pts : ''}</span>
+      </button>`;
+    }).join('');
+    el.innerHTML = `<div class="carta-topo"><h3>${r.titulo}</h3><div class="meta">${r.ritmo} · ${r.bpm} bpm · ${r.compasso}</div></div>
+      <div class="niveis">${niveis}</div>`;
+    el.querySelectorAll('button[data-nv]').forEach(btn => {
+      btn.onclick = ev => {
+        ev.stopPropagation();
+        if (btn.disabled) return;
+        const autoTut = btn.dataset.nv === 'facil' && !tutorialVisto();
+        comecarJogo(+btn.dataset.i, btn.dataset.nv, { tutorial: autoTut });
+      };
+    });
     box.appendChild(el);
   });
 }
 
-async function comecarJogo(i){
+async function comecarJogo(i, nivel, opts){
+  opts = opts || {};
+  if (nivel && !NIVEIS[nivel]) nivel = 'facil';
+  if (nivel && !desbloqueado(R[i].faixa, nivel) && !opts.forcar){
+    montarMenu(); mostrar('menu'); return;
+  }
+  nivelAtual = nivel || nivelAtual || 'facil';
   carregarFaixa(i);
-  novoJogo();
+  const tut = opts.tutorial === true || (opts.tutorial !== false && nivelAtual === 'facil' && !tutorialVisto());
+  novoJogo({ tutorial: tut });
   pausado = false;
   mostrar('jogo');
   atualizaHud();
   await tocarFaixa();
+}
+
+function iniciarTutorial(){
+  /* tutorial sempre no Fácil da primeira faixa, mesmo se já visto */
+  comecarJogo(0, 'facil', { tutorial: true });
 }
 
 function pausar(){
@@ -245,19 +410,25 @@ function desistir(){
 function terminar(){
   if (!jogo || jogo.acabou) return;
   jogo.acabou = true;
-  /* notas que não chegaram a ser julgadas (fim antecipado) não entram */
   pausado = true; pausarFaixa();
+  if (jogo.tutorialRestantes === 0) marcarTutorialVisto();
   const stars = estrelasDe(jogo);
   const dados = {
     score: jogo.score, acc: +precisao().toFixed(1), stars,
     perfeito: jogo.cont.perfeito, bom: jogo.cont.bom, errou: jogo.cont.errou,
     comboMax: jogo.comboMax, falhou: !!jogo.falhou, quando: Date.now()
   };
-  const novo = !jogo.falhou && salvarRecorde(rot.faixa, dados);
-  $('fim-titulo').textContent = jogo.falhou ? 'A galera esfriou' : rot.titulo;
-  $('estrelas-fim').textContent = '★'.repeat(stars) + '☆'.repeat(3 - stars);
+  const novo = !jogo.falhou && salvarRecorde(rot.faixa, jogo.nivel, dados);
+  const nvNome = (NIVEIS[jogo.nivel] || {}).nome || '';
+  $('fim-titulo').textContent = jogo.falhou ? 'A galera esfriou' : (rot.titulo + (nvNome ? ' · ' + nvNome : ''));
+  $('estrelas-fim').textContent = estrelasTxt(stars);
   $('pontos-fim').textContent = jogo.score.toLocaleString('pt-BR');
-  $('fim-novo').textContent = novo ? 'Novo recorde!' : (jogo.falhou ? 'A energia chegou a zero.' : '');
+  let extra = jogo.falhou ? 'A energia chegou a zero.' : (novo ? 'Novo recorde!' : '');
+  if (!jogo.falhou && stars >= 2 && jogo.nivel === 'facil')
+    extra = (extra ? extra + ' ' : '') + 'Médio liberado!';
+  else if (!jogo.falhou && stars >= 2 && jogo.nivel === 'medio')
+    extra = (extra ? extra + ' ' : '') + 'Difícil liberado!';
+  $('fim-novo').textContent = extra;
   $('n-perfeito').textContent = jogo.cont.perfeito;
   $('n-bom').textContent = jogo.cont.bom;
   $('n-errou').textContent = jogo.cont.errou;
@@ -271,6 +442,11 @@ function atualizaHud(){
   $('placar').textContent = jogo.score.toLocaleString('pt-BR');
   $('energia-preen').style.width = jogo.energia + '%';
   $('hud-combo').textContent = jogo.combo >= 2 ? 'combo ' + jogo.combo : '';
+  const dica = $('hud-dica');
+  if (dica){
+    const t = A.base ? tempoMs() : 0;
+    dica.textContent = (jogo.dica && t < jogo.dicaAte) ? jogo.dica : '';
+  }
 }
 
 /* ---------- palco ---------- */
@@ -358,19 +534,22 @@ function centroClip(nome, x, y, xmin, xmax, a){
   cx.globalAlpha = 1;
 }
 function corDe(db){ return db > 1 ? 'vermelho' : (db > 1 / 3 ? 'amarelo' : 'verde'); }
+function antTempos(){ return (jogo && jogo.ant) || (IN.antecedencia_tempos || 2); }
 
 function desenhaIndicador(tAbs){
   if (!jogo || !rot) return;
-  const ant = (IN.antecedencia_tempos || 2) * rot.ms_por_tempo, mpb = rot.ms_por_tempo;
+  const antT = antTempos();
+  const ant = antT * rot.ms_por_tempo, mpb = rot.ms_por_tempo;
   const AB = IN.anel || { passos: 11, hits: 2, clip: { esq: { xmin: 0, xmax: 337 }, dir: { xmin: 346, xmax: 719 } } };
+  const J = jan();
   for (const lado of ['esq', 'dir']){
     const g0 = IN.geo[lado], X = g0.cx, Y = g0.cy, fut = [];
-    for (let g = jogo.prox[lado]; T(lado, g) <= tAbs + ant; g++) if (T(lado, g) - tAbs > -JANELA.errou) fut.push(T(lado, g));
+    for (let g = jogo.prox[lado]; T(lado, g) <= tAbs + ant; g++) if (T(lado, g) - tAbs > -J.bom) fut.push(T(lado, g));
     const fb = jogo.fb[lado], acerto = fb && fb[0] !== 'errou' && tAbs - fb[1] < 160;
     centro(acerto ? `alvo-${lado}-acerto` : `alvo-${lado}`, X, Y, acerto ? 1 : 0.55);
     const vis = fut.slice(0, AB.hits || 2), cl = AB.clip[lado];
     for (let i = vis.length - 1; i >= 0; i--){
-      const db = Math.max(0, (vis[i] - tAbs) / mpb), k = Math.round(Math.min(1, db / (IN.antecedencia_tempos || 2)) * (AB.passos || 11));
+      const db = Math.max(0, (vis[i] - tAbs) / mpb), k = Math.round(Math.min(1, db / antT) * (AB.passos || 11));
       centroClip(`anel-${lado}-${corDe(db)}-${k}` + (i === 0 ? '' : '-fino'), X, Y, cl.xmin, cl.xmax);
     }
     if (fb){
@@ -386,6 +565,41 @@ function desenhaIndicador(tAbs){
     let tot = c.w + 9; for (const ch of d) tot += IN.sprites['dig-' + ch].w;
     let x = 342 - tot / 2; spr('txt-combo', x, 1250 - c.h / 2); x += c.w + 9;
     for (const ch of d){ const s = IN.sprites['dig-' + ch]; spr('dig-' + ch, x, 1250 - s.h / 2); x += s.w; }
+  }
+  desenhaTutorial(tAbs);
+}
+
+function desenhaTutorial(tAbs){
+  if (!jogo || jogo.tutorialRestantes <= 0) return;
+  let next = null, lado = null;
+  for (const L of ['esq', 'dir']){
+    const t = T(L, jogo.prox[L]);
+    if (t < 1e14 && (next == null || t < next)){ next = t; lado = L; }
+  }
+  if (next == null || !lado) return;
+  const db = (next - tAbs) / rot.ms_por_tempo;
+  if (db > antTempos() + 0.15) return;
+  const g = IN.geo[lado];
+  const bounce = Math.round(Math.sin((tAbs + 800) / 110) * 6);
+  const img = IMG[MAO];
+  if (img){
+    const x = Math.round(g.cx - img.width / 2);
+    const y = Math.round(g.cy - img.height - 10 + bounce);
+    cx.imageSmoothingEnabled = false;
+    cx.drawImage(img, x, y);
+  }
+  if (db < 1.25){
+    cx.save();
+    cx.font = 'bold 28px system-ui,-apple-system,sans-serif';
+    cx.textAlign = 'center';
+    cx.textBaseline = 'bottom';
+    cx.lineWidth = 5;
+    cx.strokeStyle = '#140c0a';
+    cx.fillStyle = '#e6b325';
+    const tx = g.cx, ty = g.cy - (img ? img.height + 16 : 120) + bounce;
+    cx.strokeText('Bata agora', tx, ty);
+    cx.fillText('Bata agora', tx, ty);
+    cx.restore();
   }
 }
 
@@ -409,11 +623,8 @@ function encerrarCalib(salvar){
 $('slider-calib').oninput = function(){ $('calib-valor').textContent = this.value + ' ms'; CALIB = parseInt(this.value, 10) || 0; };
 
 function desenhaCalib(now){
-  /* anel fechando a cada pulso, no centro inferior da tela de calibração — desenhado no canvas */
   const t = now - calibTimer;
-  const fase = (t % CALIB_MPB) / CALIB_MPB; /* 0 no pulso, vai a 1 */
-  const db = (1 - fase) * 2; /* 2 tempos de antecedência, um pulso por vez */
-  /* usamos as congas do palco já desenhadas: só o anel da esquerda como referência */
+  const fase = (t % CALIB_MPB) / CALIB_MPB;
   const X = IN.geo.esq.cx, Y = IN.geo.esq.cy;
   const k = Math.round(Math.min(1, (1 - fase)) * (IN.anel ? IN.anel.passos : 11));
   const cor = fase > 0.83 ? 'verde' : (fase > 0.5 ? 'amarelo' : 'vermelho');
@@ -426,10 +637,7 @@ function tapCalib(){
   if (!calibRodando) return;
   const t = performance.now() - calibTimer;
   const alvo = Math.round(t / CALIB_MPB) * CALIB_MPB;
-  const err = t - alvo; /* positivo = atrasado */
-  /* o anel fecha em fase=1, ou seja no pulso. Se o jogador toca atrasado, precisa de calib positiva? */
-  /* tempoMs = currentTime*1000 - 25.1 - CALIB. Se o áudio "parece atrasado" (toque antes do som), CALIB negativo? */
-  /* Aqui o pulso é visual. Se o jogador toca depois do anel fechar, err>0: o aparelho dele (quando for música) talvez precise de CALIB = err médio. */
+  const err = t - alvo;
   calibTaps.push(err);
   if (calibTaps.length > 8) calibTaps.shift();
   const med = Math.round(calibTaps.reduce((a,b)=>a+b,0) / calibTaps.length);
@@ -451,8 +659,8 @@ function frame(now){
     if (jogo && !jogo.acabou){
       perdidas(tMs);
       const acabouAudio = A.base && A.base.duration > 0 && (A.base.ended || A.base.currentTime >= A.base.duration - 0.05);
-      if (!jogo.acabou && (tMs >= rot.duracao_laco_ms + JANELA.errou || acabouAudio)){
-        perdidas(rot.duracao_laco_ms + JANELA.errou + 1);
+      if (!jogo.acabou && (tMs >= rot.duracao_laco_ms + jan().bom || acabouAudio)){
+        perdidas(rot.duracao_laco_ms + jan().bom + 1);
         if (!jogo.acabou) terminar();
       }
       if (now - ultimoHud > 80){ atualizaHud(); ultimoHud = now; }
@@ -463,17 +671,16 @@ function frame(now){
     tMs = beatFake * (60000 / 90);
   }
 
-  /* palco de fundo em quase todas as telas */
   if (IMG[M.fundo]){
     if (tela === 'jogo' && rot) desenhaPalco(Math.max(0, tMs));
     else if (tela === 'fim' && rot) desenhaPalco(Math.max(0, A.base ? tempoMs() : rot.duracao_laco_ms));
     else desenhaPalcoIdle(tMs);
-    if (tela === 'jogo' && jogo && !jogo.acabou) desenhaIndicador(tMs);
+    if (tela === 'jogo' && jogo && !jogo.acabou) desenhaIndicador(tAbsOr(tMs));
     if (tela === 'calib') desenhaCalib(now);
   }
 }
+function tAbsOr(tMs){ return tMs; }
 function desenhaPalcoIdle(tMs){
-  /* palco parado/aquecendo, sem faixa carregada: usa a primeira só para estrutura? Não — anima com estados de espera. */
   const saved = rot;
   rot = saved || R[0];
   const t = tMs;
@@ -532,6 +739,7 @@ document.addEventListener('visibilitychange', () => {
 
 /* ---------- botões ---------- */
 $('btn-comecar').onclick = async () => { await desbloquearAudio(); montarMenu(); mostrar('menu'); };
+$('btn-tutorial').onclick = async () => { await desbloquearAudio(); iniciarTutorial(); };
 $('btn-calib').onclick = () => iniciarCalib('menu');
 $('btn-calib-salvar').onclick = () => encerrarCalib(true);
 $('btn-calib-voltar').onclick = () => encerrarCalib(false);
@@ -539,7 +747,7 @@ $('btn-pause').onclick = () => pausar();
 $('btn-continuar').onclick = () => continuar();
 $('btn-pause-calib').onclick = () => iniciarCalib('pause');
 $('btn-desistir').onclick = () => desistir();
-$('btn-denovo').onclick = () => comecarJogo(faixaIdx);
+$('btn-denovo').onclick = () => comecarJogo(faixaIdx, nivelAtual, { tutorial: false });
 $('btn-menu').onclick = () => { pararAudio(); jogo = null; montarMenu(); mostrar('menu'); };
 
 /* ---------- PWA ---------- */
@@ -550,18 +758,25 @@ if ('serviceWorker' in navigator){
 /* ---------- gancho de teste (headless) ---------- */
 window.Miniband = {
   tela: () => tela,
-  escolher: i => comecarJogo(i),
+  escolher: (i, nivel, opts) => comecarJogo(i, nivel || 'facil', opts || { tutorial: false }),
   tempo: () => tempoMs(),
   bate, terminar, desistir,
   setTri: on => { triOn = !!on; if (A.tri) A.tri.muted = !triOn; },
   pausar, continuar,
   estado: () => jogo ? { tela, score: jogo.score, combo: jogo.combo, comboMax: jogo.comboMax, energia: jogo.energia,
-    cont: { ...jogo.cont }, total: jogo.total, falhou: jogo.falhou, acabou: jogo.acabou, calib: CALIB, triOn, faixa: rot && rot.faixa } : { tela, calib: CALIB },
+    cont: { ...jogo.cont }, total: jogo.total, falhou: jogo.falhou, acabou: jogo.acabou, calib: CALIB, triOn,
+    faixa: rot && rot.faixa, nivel: jogo.nivel, tutorialRestantes: jogo.tutorialRestantes, janela: { ...jogo.janela },
+    ant: jogo.ant, notas: jogo.lista ? jogo.lista.length : 0 } : { tela, calib: CALIB },
   setCalib: ms => { CALIB = +ms || 0; localStorage.setItem(LS_CALIB, String(CALIB)); },
   pularPara: sec => { if (A.base){ A.base.currentTime = sec; if (A.tri) A.tri.currentTime = sec; } },
   proximo: lado => jogo && !jogo.acabou ? T(lado, jogo.prox[lado]) : null,
-
   duracao: () => rot ? rot.duracao_laco_ms / 1000 : 0,
+  setTutorialVisto: v => { if (v) marcarTutorialVisto(); else localStorage.removeItem(LS_TUT); },
+  desbloquear: (faixa, nivel, stars) => {
+    salvarRecorde(faixa, nivel, { score: 1, acc: 80, stars: stars == null ? 2 : stars, perfeito: 0, bom: 0, errou: 0, comboMax: 0, falhou: false, quando: Date.now() });
+  },
+  recordes, desbloqueado, notasDoNivel, infoMapas, NIVEIS,
+  limparRecordes: () => localStorage.removeItem(LS_REC)
 };
 
 /* ---------- arranque ---------- */
